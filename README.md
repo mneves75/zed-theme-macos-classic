@@ -42,7 +42,7 @@ either, pick the Increased Contrast themes instead.
 | Floating surfaces stay legible | Menus, popovers and the project panel's sticky rows are opaque. Zed blurs only the desktop, so text behind a translucent popover would show through sharp. |
 | Reduce custom backgrounds in bars | The tab bar has no fill of its own; the title and status bars carry only the shared glass tint. |
 | Use system colors with light, dark and increased-contrast variants | The cursor, text selection and selected rows use Apple's system blue exactly. Text accents, focus rings and status colors (error, warning, success, git) start from the matching system color, and the Increased Contrast themes start from Apple's increased-contrast column. |
-| Text stays legible over any backdrop | Text, status, syntax and focus colors are checked on the editor, popovers, the glass composited over both a black and a white desktop, and hovered and selected rows on each, and code on search highlights: 4.5:1 for text, 3:1 for placeholders, line numbers, edit predictions, hidden files, focus rings and syntax in outlines. The Increased Contrast themes need 7:1 and 4.5:1. A color that falls short is darkened (light) or lightened (dark) until it passes, so on glass the accents are deeper (light) or paler (dark) than the system color. |
+| Text stays legible over any backdrop | Text, status, syntax and focus colors are checked on the editor, popovers, the glass composited over both a black and a white desktop, and hovered and selected rows on each, and code on search highlights and on the text selection (over the editor and over a search highlight, as Zed paints the active match): 4.5:1 for text, 3:1 for placeholders, line numbers, edit predictions, hidden files, focus rings, syntax in outlines and syntax on highlights and selections. The Increased Contrast themes need 7:1 and 4.5:1. A color that falls short is darkened (light) or lightened (dark) until it passes, so on glass the accents are deeper (light) or paler (dark) than the system color. |
 | Support Reduce Transparency and Increase Contrast | The two opaque Increased Contrast themes. |
 | Refraction, specular highlights, morphing, concentric corners, scroll edge effects | Not possible here: Zed themes set colors only. Shapes, motion and effects belong to Zed itself. |
 
@@ -58,8 +58,8 @@ window background:
   header fills, knockouts behind small icons — are clear over the glass.
 - The project panel's sticky rows are an opaque band, slightly different from the live glass.
 - Search highlights in the dark themes are a thin yellow wash, so code on them keeps
-  its contrast; they are subtler than in the light themes.
-- Syntax colors on a text selection are not contrast-checked.
+  its contrast; they are subtler than in the light themes, and nearly invisible in
+  Increased Contrast dark. The text selection there is thinner for the same reason.
 - Terminal ANSI colors are kept from 0.4 and are not contrast-checked.
 
 ## Screenshots

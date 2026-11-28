@@ -183,27 +183,32 @@ class Theme:
         self.style[key] = hexa(c)
         self.report.append((key, target, round(worst, 2), worst_name))
 
-    def fit_highlight(self, key, code, targets):
-        """Thin a highlight fill until code on it stays legible: editor text at the text
-        target and every syntax colour at the minor one, on the editor and the active line."""
+    def fit_fill(self, name, fill, backdrops, targets):
+        """Thin the fill `fill` (a colour) until code on it stays legible over each backdrop:
+        editor text at the text target and every syntax colour at the minor one. Checked
+        with the alpha rounded to hex, as it is stored. Returns the fitted fill."""
         s = self.style
-        colour, alpha = rgb(s[key])
+        colour, alpha = rgb(fill)
         inks = [(s["editor.foreground"], targets["text"])] + [
             (e["color"], targets["minor"]) for e in s["syntax"].values() if "color" in e]
         while True:
-            fills = {n: tuple(round(v) for v in over(colour, alpha, bg)) for n, bg in code.items()}
+            stored = hexa(colour, alpha)
+            fills = {n: flat({"f": stored}, "f", bg) for n, bg in backdrops.items()}
             worst = min(((contrast(rgb(ink)[0], f) / want, n, round(contrast(rgb(ink)[0], f), 2), want)
                          for ink, want in inks for n, f in fills.items()))
             if worst[0] >= 1:
                 break
             alpha = round(alpha - 0.02, 2)
             if alpha < 0.08:
-                raise AssertionError(f"{self.appearance} hc={self.hc}: {key} cannot keep code "
+                raise AssertionError(f"{self.appearance} hc={self.hc}: {name} cannot keep code "
                                      f"legible ({worst[2]} on {worst[1]})")
-        if hexa(colour, alpha) != s[key]:
-            self.adjusted[key] = (s[key], hexa(colour, alpha))
-        s[key] = hexa(colour, alpha)
-        self.report.append((key, worst[3], worst[2], worst[1]))
+        if stored != fill:
+            self.adjusted[name] = (fill, stored)
+        self.report.append((name, worst[3], worst[2], worst[1]))
+        return stored
+
+    def fit_highlight(self, key, code, targets):
+        self.style[key] = self.fit_fill(key, self.style[key], code, targets)
 
     def build(self):
         s = self.style
@@ -307,6 +312,17 @@ class Theme:
         self.fit_highlight("search.match_background", code, targets)
         assert rgb(s["search.active_match_background"])[1] > rgb(s["search.match_background"])[1], \
             "the active search match must stand out from the other matches"
+        # Zed selects the active match and paints the selection over the highlight, on rows
+        # without the active-line fill, so code must stay legible on the selection over the
+        # editor and over either highlight.
+        under = rgb(editor)[0]
+        selected = {
+            "editor": under,
+            "active match": flat(s, "search.active_match_background", under),
+            "match": flat(s, "search.match_background", under),
+        }
+        s["players"][0]["selection"] = self.fit_fill(
+            "players.0.selection", s["players"][0]["selection"], selected, targets)
         self.check_layers()
         for i, colour in enumerate(s["accents"]):
             key = f"accents.{i}"
