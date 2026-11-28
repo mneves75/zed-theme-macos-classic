@@ -51,8 +51,10 @@ SYSTEM = {
 # Glass tint of the navigation layer: (rgb, alpha). Zed paints `background` behind the
 # docks and panes, and the title and status bars beside it, so those three carry the tint
 # and everything drawn on them stays clear (stacked translucent layers would multiply).
-# The alpha is the lowest that keeps body text at 4.5:1 with the worst desktop behind the
-# blur (black under light glass, white under dark glass); more transparency fails WCAG.
+# The alpha keeps the source text colours close to macOS: with the worst desktop behind
+# the blur (black under light glass, white under dark glass) a thinner tint still passes,
+# but only after `ensure` pushes the accents and secondary text further from the system
+# colours.
 GLASS = {"light": ((246, 246, 246), 0.86), "dark": ((30, 30, 30), 0.88)}
 GLASS_KEYS = ["background", "title_bar.background", "title_bar.inactive_background", "status_bar.background"]
 CLEAR_KEYS = ["tab_bar.background", "tab.inactive_background", "panel.background"]
@@ -120,7 +122,8 @@ def contrast(a, b):
 def flat(style, key, under):
     """`style[key]` composited over the opaque colour `under`."""
     c, a = rgb(style[key])
-    return over(c, a, under)
+    # The GPU stores each blended layer in 8 bits, so round as it does.
+    return tuple(round(v) for v in over(c, a, under))
 
 
 class Theme:
@@ -180,6 +183,28 @@ class Theme:
         self.style[key] = hexa(c)
         self.report.append((key, target, round(worst, 2), worst_name))
 
+    def fit_highlight(self, key, code, targets):
+        """Thin a highlight fill until code on it stays legible: editor text at the text
+        target and every syntax colour at the minor one, on the editor and the active line."""
+        s = self.style
+        colour, alpha = rgb(s[key])
+        inks = [(s["editor.foreground"], targets["text"])] + [
+            (e["color"], targets["minor"]) for e in s["syntax"].values() if "color" in e]
+        while True:
+            fills = {n: tuple(round(v) for v in over(colour, alpha, bg)) for n, bg in code.items()}
+            worst = min(((contrast(rgb(ink)[0], f) / want, n, round(contrast(rgb(ink)[0], f), 2), want)
+                         for ink, want in inks for n, f in fills.items()))
+            if worst[0] >= 1:
+                break
+            alpha = round(alpha - 0.02, 2)
+            if alpha < 0.08:
+                raise AssertionError(f"{self.appearance} hc={self.hc}: {key} cannot keep code "
+                                     f"legible ({worst[2]} on {worst[1]})")
+        if hexa(colour, alpha) != s[key]:
+            self.adjusted[key] = (s[key], hexa(colour, alpha))
+        s[key] = hexa(colour, alpha)
+        self.report.append((key, worst[3], worst[2], worst[1]))
+
     def build(self):
         s = self.style
         blue = self.system("blue")
@@ -225,7 +250,8 @@ class Theme:
             s["ghost_element.selected"] = hexa(wash, 0.10)
             if self.dark:
                 for key in ("title_bar.background", "title_bar.inactive_background",
-                            "tab_bar.background", "status_bar.background"):
+                            "tab_bar.background", "tab.inactive_background",
+                            "status_bar.background"):
                     s[key] = s["panel.background"]
         else:
             tint, alpha = GLASS[self.appearance]
@@ -274,6 +300,13 @@ class Theme:
                 # Outline and symbol lists draw syntax colours on the panels too.
                 self.ensure(key, surfaces, targets["minor"])
                 entry["color"] = s.pop(key)
+        self.fit_highlight("search.active_match_background", code, targets)
+        # Other matches: the same yellow, thinner, so the active one stands out.
+        yellow, active = rgb(s["search.active_match_background"])
+        s["search.match_background"] = hexa(yellow, min(rgb(s["search.match_background"])[1], active * 0.6))
+        self.fit_highlight("search.match_background", code, targets)
+        assert rgb(s["search.active_match_background"])[1] > rgb(s["search.match_background"])[1], \
+            "the active search match must stand out from the other matches"
         self.check_layers()
         for i, colour in enumerate(s["accents"]):
             key = f"accents.{i}"
@@ -336,7 +369,8 @@ def main():
         worst = min(t.report, key=lambda r: r[2] - r[1])
         print(f"{name}: {len(t.report)} colours checked, tightest {worst[0]} {worst[2]}:1 (target {worst[1]}) on {worst[3]}")
         for key, (before, after) in t.adjusted.items():
-            print(f"  adjusted {key} {hexa(before)} -> {hexa(after)}")
+            show = [c if isinstance(c, str) else hexa(c) for c in (before, after)]
+            print(f"  adjusted {key} {show[0]} -> {show[1]}")
     if "--check" in sys.argv:
         if OUTPUT.read_text() != text:
             sys.exit("themes/macos-classic.json is stale: run scripts/build_themes.py")
