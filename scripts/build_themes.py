@@ -32,6 +32,10 @@ OUTPUT = ROOT / "themes" / "macos-classic.json"
 
 # Apple system colours, HIG "Color" page (unified table, SwiftUI API):
 # (default light, default dark, increased-contrast light, increased-contrast dark).
+# Source: https://developer.apple.com/tutorials/data/design/human-interface-guidelines/color.json
+# (swatch alt text, "Specifications › System colors"; page change log June 9, 2025 and
+# December 16, 2025). The unified table has no gray: gray is the "iOS, iPadOS system gray
+# colors" row Gray (systemGray) on the same page. All 52 values checked 2026-11-28.
 SYSTEM = {
     "red": ((255, 56, 60), (255, 66, 69), (233, 21, 45), (255, 97, 101)),
     "orange": ((255, 141, 40), (255, 146, 48), (197, 83, 0), (255, 160, 86)),
