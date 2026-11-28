@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Build themes/macos-classic.json from src/classic.json.
+
+The classic palette in src/classic.json is the hand-edited source. This script adds the
+Liquid Glass layer and writes four themes:
+
+- "macOS Classic Light" / "macOS Classic Dark": a blurred window. The navigation layer
+  (title bar, tab bar, sidebars, status bar) is one translucent glass tint; the content
+  layer (editor, terminal) and floating surfaces stay opaque.
+- "... Increased Contrast": opaque windows with stronger text, borders and accents, for
+  people who turn on Reduce Transparency or Increase Contrast (Zed cannot follow either
+  setting, so the variant is chosen in settings).
+
+Every text colour is checked for WCAG contrast on every surface it is drawn on, with the
+glass composited over both a black and a white desktop. A colour that falls short is
+darkened (light) or lightened (dark) in small steps until it passes, so the shipped file
+always meets its targets.
+
+    python3 scripts/build_themes.py          # write themes/macos-classic.json
+    python3 scripts/build_themes.py --check  # fail if the file is stale or a target fails
+"""
+
+import copy
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "src" / "classic.json"
+OUTPUT = ROOT / "themes" / "macos-classic.json"
+
+# Apple system colours, HIG "Color" page (unified table, SwiftUI API):
+# (default light, default dark, increased-contrast light, increased-contrast dark).
+SYSTEM = {
+    "red": ((255, 56, 60), (255, 66, 69), (233, 21, 45), (255, 97, 101)),
+    "orange": ((255, 141, 40), (255, 146, 48), (197, 83, 0), (255, 160, 86)),
+    "yellow": ((255, 204, 0), (255, 214, 0), (161, 106, 0), (254, 223, 67)),
+    "green": ((52, 199, 89), (48, 209, 88), (0, 137, 50), (74, 217, 104)),
+    "mint": ((0, 200, 179), (0, 218, 195), (0, 133, 117), (84, 223, 203)),
+    "teal": ((0, 195, 208), (0, 210, 224), (0, 129, 152), (59, 221, 236)),
+    "cyan": ((0, 192, 232), (60, 211, 254), (0, 126, 174), (109, 217, 255)),
+    "blue": ((0, 136, 255), (0, 145, 255), (30, 110, 244), (92, 184, 255)),
+    "indigo": ((97, 85, 245), (109, 124, 255), (86, 74, 222), (167, 170, 255)),
+    "purple": ((203, 48, 224), (219, 52, 242), (176, 47, 194), (234, 141, 255)),
+    "pink": ((255, 45, 85), (255, 55, 95), (231, 18, 77), (255, 138, 196)),
+    "brown": ((172, 127, 94), (183, 138, 102), (149, 109, 81), (219, 166, 121)),
+    "gray": ((142, 142, 147), (142, 142, 147), (108, 108, 112), (174, 174, 178)),
+}
+
+# Glass tint of the navigation layer: (rgb, alpha). One layer only: everything drawn on it
+# is transparent, because stacked translucent layers would multiply.
+GLASS = {"light": ((246, 246, 246), 0.86), "dark": ((30, 30, 30), 0.88)}
+
+# Contrast targets (WCAG 2.2): body text 4.5:1, incidental text 3:1; AAA 7:1 in the
+# increased-contrast variants.
+TARGETS = {
+    False: {"text": 4.5, "minor": 3.0},
+    True: {"text": 7.0, "minor": 4.5},
+}
+
+TEXT_KEYS = ["text", "text.muted", "text.accent", "editor.foreground", "editor.active_line_number"]
+MINOR_KEYS = ["text.placeholder", "editor.line_number"]
+STATUS = {
+    "error": "red",
+    "deleted": "red",
+    "conflict": "red",
+    "warning": "orange",
+    "modified": "orange",
+    "success": "green",
+    "created": "green",
+    "info": "blue",
+    "hint": "blue",
+    "renamed": "blue",
+    "hidden": "gray",
+    "ignored": "gray",
+}
+ACCENTS = ["blue", "purple", "pink", "orange", "green", "teal", "indigo"]
+
+
+def rgb(hex_colour):
+    h = hex_colour.lstrip("#")
+    if len(h) not in (6, 8):
+        raise ValueError(f"bad colour {hex_colour!r}")
+    alpha = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
+    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4)), alpha
+
+
+def hexa(c, alpha=1.0):
+    s = "#" + "".join(f"{round(v):02x}" for v in c)
+    return s if alpha >= 1.0 else s + f"{round(alpha * 255):02x}"
+
+
+def over(fg, alpha, bg):
+    return tuple(f * alpha + b * (1 - alpha) for f, b in zip(fg, bg))
+
+
+def luminance(c):
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (lin(v) for v in c)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def flat(style, key, under):
+    """`style[key]` composited over the opaque colour `under`."""
+    c, a = rgb(style[key])
+    return over(c, a, under)
+
+
+class Theme:
+    def __init__(self, appearance, high_contrast):
+        self.appearance = appearance
+        self.dark = appearance == "dark"
+        self.hc = high_contrast
+        self.style = copy.deepcopy(json.loads(SOURCE.read_text())[appearance])
+        self.adjusted = []
+        self.report = []
+
+    def system(self, name):
+        col = SYSTEM[name][(2 if self.hc else 0) + (1 if self.dark else 0)]
+        return col
+
+    # Surfaces every UI text colour may sit on, as opaque colours.
+    def ui_surfaces(self):
+        s = self.style
+        surfaces = {
+            "editor": rgb(s["editor.background"])[0],
+            "elevated": rgb(s["elevated_surface.background"])[0],
+            "surface": rgb(s["surface.background"])[0],
+        }
+        if self.hc:
+            surfaces["panel"] = rgb(s["panel.background"])[0]
+            surfaces["title_bar"] = rgb(s["title_bar.background"])[0]
+            surfaces["status_bar"] = rgb(s["status_bar.background"])[0]
+        else:
+            for desk_name, desk in (("black", (0, 0, 0)), ("white", (255, 255, 255))):
+                glass = flat(s, "background", desk)
+                surfaces[f"glass/{desk_name}"] = glass
+                surfaces[f"glass+selected/{desk_name}"] = flat(s, "element.selected", glass)
+                surfaces[f"glass+hover/{desk_name}"] = flat(s, "element.hover", glass)
+        return surfaces
+
+    def ensure(self, key, surfaces, target):
+        c, a = rgb(self.style[key])
+        if a < 1.0:
+            raise ValueError(f"{key} must be opaque to be checked, got {self.style[key]}")
+        original = c
+        toward = (255, 255, 255) if self.dark else (0, 0, 0)
+        for _ in range(100):
+            worst_name, worst = min(
+                ((n, contrast(c, bg)) for n, bg in surfaces.items()), key=lambda x: x[1]
+            )
+            if worst >= target:
+                break
+            c = over(toward, 0.04, c)
+        else:
+            raise AssertionError(f"{key} cannot reach {target}:1")
+        c = tuple(round(v) for v in c)
+        worst_name, worst = min(((n, contrast(c, bg)) for n, bg in surfaces.items()), key=lambda x: x[1])
+        if c != original:
+            self.adjusted.append(f"{key} {hexa(original)} -> {hexa(c)}")
+        self.style[key] = hexa(c)
+        self.report.append((key, target, round(worst, 2), worst_name))
+
+    def build(self):
+        s = self.style
+        blue = self.system("blue")
+        editor = s["editor.background"]
+
+        # Accent: system blue for fills, focus and the cursor.
+        s["border.focused"] = hexa(blue)
+        s["panel.focused_border"] = hexa(blue)
+        s["pane.focused_border"] = hexa(blue)
+        s["icon.accent"] = hexa(blue)
+        s["text.accent"] = hexa(blue)
+        s["element.selected"] = hexa(blue, 0.24 if self.dark else 0.18)
+        s["editor.document_highlight.read_background"] = hexa(blue, 0.14)
+        s["players"][0] = {
+            "cursor": hexa(blue),
+            "background": hexa(blue),
+            "selection": hexa(blue, 0.30 if self.dark else 0.24),
+        }
+        s["accents"] = [hexa(self.system(n)) for n in ACCENTS]
+        for key, colour in STATUS.items():
+            s[key] = hexa(self.system(colour))
+
+        # Floating and content surfaces stay opaque (no glass in the content layer, and
+        # Zed blurs only the desktop, so translucent popovers would show sharp text).
+        s.setdefault("terminal.background", editor)
+        s.setdefault("editor.gutter.background", editor)
+        s["editor.subheader.background"] = editor
+        s["toolbar.background"] = editor
+        s["tab.active_background"] = editor
+        s["scrollbar.track.background"] = "#00000000"
+
+        if self.hc:
+            s["background.appearance"] = "opaque"
+            s["text"] = "#ffffff" if self.dark else "#000000"
+            s["editor.foreground"] = s["text"]
+            s["border"] = "#8a8a8a" if self.dark else "#6e6e6e"
+            s["border.variant"] = "#6a6a6a" if self.dark else "#8e8e8e"
+            s["element.selected"] = hexa(blue, 0.40 if self.dark else 0.30)
+        else:
+            tint, alpha = GLASS[self.appearance]
+            s["background.appearance"] = "blurred"
+            s["background"] = hexa(tint, alpha)
+            clear = "#00000000"
+            for key in (
+                "title_bar.background",
+                "title_bar.inactive_background",
+                "tab_bar.background",
+                "tab.inactive_background",
+                "status_bar.background",
+                "panel.background",
+            ):
+                s[key] = clear
+            # Separators and hovers in the macOS style: a thin black or white wash.
+            wash = (255, 255, 255) if self.dark else (0, 0, 0)
+            s["border"] = hexa(wash, 0.14 if self.dark else 0.12)
+            s["border.variant"] = hexa(wash, 0.08)
+            s["element.hover"] = hexa(wash, 0.10 if self.dark else 0.07)
+            s["ghost_element.hover"] = hexa(wash, 0.10 if self.dark else 0.07)
+            s["ghost_element.selected"] = hexa(wash, 0.14 if self.dark else 0.10)
+            # Sticky rows in the project panel scroll other rows beneath them, so they need
+            # an opaque fill. Left unset, Zed makes it `ensure_opaque(panel.background)`,
+            # which is black for a clear panel.
+            s["panel.overlay_background"] = hexa(tint)
+            s["panel.overlay_hover"] = hexa(flat(s, "element.hover", tint))
+
+        targets = TARGETS[self.hc]
+        surfaces = self.ui_surfaces()
+        for key in TEXT_KEYS + list(STATUS):
+            self.ensure(key, surfaces, targets["text"])
+        for key in MINOR_KEYS:
+            if key in s:
+                self.ensure(key, surfaces, targets["minor"])
+        code = {
+            "editor": rgb(editor)[0],
+            "active_line": flat(s, "editor.active_line.background", rgb(editor)[0]),
+        }
+        for name, entry in s["syntax"].items():
+            if "color" in entry:
+                key = f"syntax.{name}"
+                s[key] = entry["color"]
+                self.ensure(key, code, targets["text"])
+                entry["color"] = s.pop(key)
+        self.check_layers()
+        for i, colour in enumerate(s["accents"]):
+            key = f"accents.{i}"
+            s[key] = colour
+            self.ensure(key, code, targets["minor"])
+            s["accents"][i] = s.pop(key)
+        return self
+
+    def check_layers(self):
+        """The Liquid Glass layer rules, as assertions on the built style."""
+        s = self.style
+        opaque = [
+            "editor.background",
+            "editor.gutter.background",
+            "editor.subheader.background",
+            "terminal.background",
+            "toolbar.background",
+            "tab.active_background",
+            "elevated_surface.background",
+            "surface.background",
+        ]
+        if self.hc:
+            opaque += ["background", "panel.background", "title_bar.background",
+                       "tab_bar.background", "status_bar.background"]
+            assert s["background.appearance"] == "opaque"
+        else:
+            opaque += ["panel.overlay_background", "panel.overlay_hover"]
+            assert s["background.appearance"] == "blurred"
+            assert 0 < rgb(s["background"])[1] < 1, "the glass must be translucent"
+            # One glass layer: the navigation surfaces drawn on it add no tint of their own.
+            for key in ("title_bar.background", "tab_bar.background", "tab.inactive_background",
+                        "status_bar.background", "panel.background"):
+                assert rgb(s[key])[1] == 0, f"{key} must be clear over the glass"
+        for key in opaque:
+            assert rgb(s[key])[1] == 1, f"{key} must be opaque"
+
+    def json(self):
+        light_dark = "Dark" if self.dark else "Light"
+        name = f"macOS Classic {light_dark}" + (" (Increased Contrast)" if self.hc else "")
+        return {"name": name, "appearance": self.appearance, "style": self.style}
+
+
+def build():
+    themes = [Theme(a, hc).build() for hc in (False, True) for a in ("light", "dark")]
+    doc = {
+        "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
+        "name": "macOS Classic",
+        "author": "huacnlee",
+        "themes": [t.json() for t in themes],
+    }
+    return themes, json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def main():
+    themes, text = build()
+    for t in themes:
+        name = t.json()["name"]
+        worst = min(t.report, key=lambda r: r[2] - r[1])
+        print(f"{name}: {len(t.report)} colours checked, tightest {worst[0]} {worst[2]}:1 (target {worst[1]}) on {worst[3]}")
+        for line in t.adjusted:
+            print(f"  adjusted {line}")
+    if "--check" in sys.argv:
+        if OUTPUT.read_text() != text:
+            sys.exit("themes/macos-classic.json is stale: run scripts/build_themes.py")
+        print("up to date")
+    else:
+        OUTPUT.write_text(text)
+        print(f"wrote {OUTPUT.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

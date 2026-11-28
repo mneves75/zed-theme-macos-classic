@@ -2,15 +2,26 @@
 
 ## Edit theme
 
-You can edit the installed theme for development.
+`themes/macos-classic.json` is generated, so don't edit it by hand. Edit one of these instead:
+
+- `src/classic.json` holds the classic palette: syntax, terminal, diff and editor colors, one
+  style each for light and dark.
+- `scripts/build_themes.py` holds the Liquid Glass layer: glass tint and alpha, Apple system
+  colors, contrast targets, and the rules for which surfaces are clear or opaque.
+
+Then rebuild:
 
 ```bash
-$ zed ~/Library/Application\ Support/Zed/extensions/installed/macos-classic/
+$ python3 scripts/build_themes.py
 ```
 
-When you modifed the theme, Zed will reload the theme automatically.
+The script prints the tightest contrast in each theme and every color it had to adjust to
+meet its target. `python3 scripts/build_themes.py --check` exits non-zero if the generated
+file is stale, if a contrast target cannot be met, or if a layer rule breaks. CI runs it on
+every push.
 
-After you finish the development, you can copy the `macos-classic.json` contents to this project.
+To see a change live, install this folder in Zed with `zed: install dev extension`. Zed
+reloads the theme when the file changes.
 
 ## Release Extension
 

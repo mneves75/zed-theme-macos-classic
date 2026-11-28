@@ -1,7 +1,7 @@
 id = "macos-classic"
 name = "macOS Classic Theme"
-description = "A macOS native style theme, let it same like native app in macOS."
-version = "0.4.0"
+description = "A macOS native style theme with Liquid Glass sidebars and bars, plus Increased Contrast variants."
+version = "0.5.0"
 schema_version = 1
 authors = ["Jason Lee <huacnlee@gmail.com>"]
 repository = "https://github.com/huacnlee/zed-theme-macos-classic"
