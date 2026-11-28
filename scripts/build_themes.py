@@ -258,6 +258,9 @@ class Theme:
                             "tab_bar.background", "tab.inactive_background",
                             "status_bar.background"):
                     s[key] = s["panel.background"]
+            else:
+                # An inactive window keeps the same solid bar: Increased Contrast drops glass.
+                s["title_bar.inactive_background"] = s["title_bar.background"]
         else:
             tint, alpha = GLASS[self.appearance]
             s["background.appearance"] = "blurred"

@@ -685,6 +685,7 @@
         "ignored": "#58585c",
         "editor.subheader.background": "#ffffff",
         "background.appearance": "opaque",
+        "title_bar.inactive_background": "#FEFEFE",
         "icon": "#000000",
         "icon.muted": "#3c3c3c",
         "link_text.hover": "#0e3a7f",
