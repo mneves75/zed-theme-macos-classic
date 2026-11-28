@@ -11,8 +11,9 @@ Liquid Glass layer and writes four themes:
   people who turn on Reduce Transparency or Increase Contrast (Zed cannot follow either
   setting, so the variant is chosen in settings).
 
-Every text colour is checked for WCAG contrast on every surface it is drawn on, with the
-glass composited over both a black and a white desktop. A colour that falls short is
+Text, status, syntax and focus colours are checked for WCAG contrast on the opaque
+surfaces, the glass composited over both a black and a white desktop, and hovered and
+selected rows on each (terminal ANSI colours are not checked). A colour that falls short is
 darkened (light) or lightened (dark) in small steps until it passes, so the shipped file
 always meets its targets.
 
@@ -47,9 +48,14 @@ SYSTEM = {
     "gray": ((142, 142, 147), (142, 142, 147), (108, 108, 112), (174, 174, 178)),
 }
 
-# Glass tint of the navigation layer: (rgb, alpha). One layer only: everything drawn on it
-# is transparent, because stacked translucent layers would multiply.
+# Glass tint of the navigation layer: (rgb, alpha). Zed paints `background` behind the
+# docks and panes, and the title and status bars beside it, so those three carry the tint
+# and everything drawn on them stays clear (stacked translucent layers would multiply).
+# The alpha is the lowest that keeps body text at 4.5:1 with the worst desktop behind the
+# blur (black under light glass, white under dark glass); more transparency fails WCAG.
 GLASS = {"light": ((246, 246, 246), 0.86), "dark": ((30, 30, 30), 0.88)}
+GLASS_KEYS = ["background", "title_bar.background", "title_bar.inactive_background", "status_bar.background"]
+CLEAR_KEYS = ["tab_bar.background", "tab.inactive_background", "panel.background"]
 
 # Contrast targets (WCAG 2.2): body text 4.5:1, incidental text 3:1; AAA 7:1 in the
 # increased-contrast variants.
@@ -59,7 +65,10 @@ TARGETS = {
 }
 
 TEXT_KEYS = ["text", "text.muted", "text.accent", "editor.foreground", "editor.active_line_number"]
-MINOR_KEYS = ["text.placeholder", "editor.line_number"]
+# Incidental text and non-text UI (WCAG 1.4.11): placeholders, line numbers, edit
+# predictions, hidden and ignored files, focus rings.
+MINOR_KEYS = ["text.placeholder", "editor.line_number", "predictive", "hidden", "ignored",
+              "border.focused", "panel.focused_border", "pane.focused_border"]
 STATUS = {
     "error": "red",
     "deleted": "red",
@@ -120,7 +129,7 @@ class Theme:
         self.dark = appearance == "dark"
         self.hc = high_contrast
         self.style = copy.deepcopy(json.loads(SOURCE.read_text())[appearance])
-        self.adjusted = []
+        self.adjusted = {}
         self.report = []
 
     def system(self, name):
@@ -136,15 +145,15 @@ class Theme:
             "surface": rgb(s["surface.background"])[0],
         }
         if self.hc:
-            surfaces["panel"] = rgb(s["panel.background"])[0]
-            surfaces["title_bar"] = rgb(s["title_bar.background"])[0]
-            surfaces["status_bar"] = rgb(s["status_bar.background"])[0]
+            bases = {k: rgb(s[f"{k}.background"])[0] for k in ("panel", "title_bar", "tab_bar", "status_bar")}
         else:
-            for desk_name, desk in (("black", (0, 0, 0)), ("white", (255, 255, 255))):
-                glass = flat(s, "background", desk)
-                surfaces[f"glass/{desk_name}"] = glass
-                surfaces[f"glass+selected/{desk_name}"] = flat(s, "element.selected", glass)
-                surfaces[f"glass+hover/{desk_name}"] = flat(s, "element.hover", glass)
+            bases = {f"glass/{n}": flat(s, "background", desk)
+                     for n, desk in (("black", (0, 0, 0)), ("white", (255, 255, 255)))}
+        # Rows and buttons on those bases: hovered, selected, and selected list items.
+        for name, base in bases.items():
+            surfaces[name] = base
+            for fill in ("element.hover", "element.selected", "ghost_element.hover", "ghost_element.selected"):
+                surfaces[f"{name}+{fill}"] = flat(s, fill, base)
         return surfaces
 
     def ensure(self, key, surfaces, target):
@@ -154,6 +163,8 @@ class Theme:
         original = c
         toward = (255, 255, 255) if self.dark else (0, 0, 0)
         for _ in range(100):
+            # Check the colour as it will be written: rounding to hex can cost 0.01.
+            c = tuple(round(v) for v in c)
             worst_name, worst = min(
                 ((n, contrast(c, bg)) for n, bg in surfaces.items()), key=lambda x: x[1]
             )
@@ -161,11 +172,11 @@ class Theme:
                 break
             c = over(toward, 0.04, c)
         else:
-            raise AssertionError(f"{key} cannot reach {target}:1")
-        c = tuple(round(v) for v in c)
-        worst_name, worst = min(((n, contrast(c, bg)) for n, bg in surfaces.items()), key=lambda x: x[1])
+            raise AssertionError(f"{self.appearance} hc={self.hc}: {key} cannot reach {target}:1 "
+                                 f"on {worst_name} ({worst:.2f})")
         if c != original:
-            self.adjusted.append(f"{key} {hexa(original)} -> {hexa(c)}")
+            first = self.adjusted.get(key, (original,))[0]
+            self.adjusted[key] = (first, c)
         self.style[key] = hexa(c)
         self.report.append((key, target, round(worst, 2), worst_name))
 
@@ -206,21 +217,23 @@ class Theme:
             s["editor.foreground"] = s["text"]
             s["border"] = "#8a8a8a" if self.dark else "#6e6e6e"
             s["border.variant"] = "#6a6a6a" if self.dark else "#8e8e8e"
-            s["element.selected"] = hexa(blue, 0.40 if self.dark else 0.30)
+            # Selected rows must still hold 7:1 text, so the fill stays light and the dark
+            # bars drop to the panel colour.
+            s["element.selected"] = hexa(blue, 0.20 if self.dark else 0.16)
+            wash = (255, 255, 255) if self.dark else (0, 0, 0)
+            s["ghost_element.hover"] = hexa(wash, 0.06)
+            s["ghost_element.selected"] = hexa(wash, 0.10)
+            if self.dark:
+                for key in ("title_bar.background", "title_bar.inactive_background",
+                            "tab_bar.background", "status_bar.background"):
+                    s[key] = s["panel.background"]
         else:
             tint, alpha = GLASS[self.appearance]
             s["background.appearance"] = "blurred"
-            s["background"] = hexa(tint, alpha)
-            clear = "#00000000"
-            for key in (
-                "title_bar.background",
-                "title_bar.inactive_background",
-                "tab_bar.background",
-                "tab.inactive_background",
-                "status_bar.background",
-                "panel.background",
-            ):
-                s[key] = clear
+            for key in GLASS_KEYS:
+                s[key] = hexa(tint, alpha)
+            for key in CLEAR_KEYS:
+                s[key] = "#00000000"
             # Separators and hovers in the macOS style: a thin black or white wash.
             wash = (255, 255, 255) if self.dark else (0, 0, 0)
             s["border"] = hexa(wash, 0.14 if self.dark else 0.12)
@@ -234,13 +247,21 @@ class Theme:
             s["panel.overlay_background"] = hexa(tint)
             s["panel.overlay_hover"] = hexa(flat(s, "element.hover", tint))
 
+        # Zed's default placeholder (#7c7b74) is never checked; start from it explicitly.
+        s.setdefault("text.placeholder", "#7c7b74")
         targets = TARGETS[self.hc]
         surfaces = self.ui_surfaces()
-        for key in TEXT_KEYS + list(STATUS):
+        for key in TEXT_KEYS + [k for k in STATUS if k not in MINOR_KEYS]:
             self.ensure(key, surfaces, targets["text"])
         for key in MINOR_KEYS:
-            if key in s:
-                self.ensure(key, surfaces, targets["minor"])
+            self.ensure(key, surfaces, targets["minor"])
+        # Icons and secondary text reuse the checked text colours.
+        s["icon"] = s["text"]
+        s["icon.muted"] = s["text.muted"]
+        s["icon.accent"] = s["text.accent"]
+        s["link_text.hover"] = s["text.accent"]
+        for key in ("text.disabled", "icon.disabled", "icon.placeholder"):
+            s[key] = s["text.placeholder"]
         code = {
             "editor": rgb(editor)[0],
             "active_line": flat(s, "editor.active_line.background", rgb(editor)[0]),
@@ -250,6 +271,8 @@ class Theme:
                 key = f"syntax.{name}"
                 s[key] = entry["color"]
                 self.ensure(key, code, targets["text"])
+                # Outline and symbol lists draw syntax colours on the panels too.
+                self.ensure(key, surfaces, targets["minor"])
                 entry["color"] = s.pop(key)
         self.check_layers()
         for i, colour in enumerate(s["accents"]):
@@ -280,9 +303,11 @@ class Theme:
             opaque += ["panel.overlay_background", "panel.overlay_hover"]
             assert s["background.appearance"] == "blurred"
             assert 0 < rgb(s["background"])[1] < 1, "the glass must be translucent"
-            # One glass layer: the navigation surfaces drawn on it add no tint of their own.
-            for key in ("title_bar.background", "tab_bar.background", "tab.inactive_background",
-                        "status_bar.background", "panel.background"):
+            # One glass layer: the bars beside the workspace carry the same tint, and the
+            # surfaces drawn on the workspace add none of their own.
+            for key in GLASS_KEYS:
+                assert s[key] == s["background"], f"{key} must be the glass tint"
+            for key in CLEAR_KEYS:
                 assert rgb(s[key])[1] == 0, f"{key} must be clear over the glass"
         for key in opaque:
             assert rgb(s[key])[1] == 1, f"{key} must be opaque"
@@ -310,8 +335,8 @@ def main():
         name = t.json()["name"]
         worst = min(t.report, key=lambda r: r[2] - r[1])
         print(f"{name}: {len(t.report)} colours checked, tightest {worst[0]} {worst[2]}:1 (target {worst[1]}) on {worst[3]}")
-        for line in t.adjusted:
-            print(f"  adjusted {line}")
+        for key, (before, after) in t.adjusted.items():
+            print(f"  adjusted {key} {hexa(before)} -> {hexa(after)}")
     if "--check" in sys.argv:
         if OUTPUT.read_text() != text:
             sys.exit("themes/macos-classic.json is stale: run scripts/build_themes.py")
