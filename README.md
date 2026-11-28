@@ -44,7 +44,7 @@ either, pick the Increased Contrast themes instead.
 | Use system colors with light, dark and increased-contrast variants | The cursor, text selection and selected rows use Apple's system blue exactly. Text accents, focus rings and status colors (error, warning, success, git) start from the matching system color, and the Increased Contrast themes start from Apple's increased-contrast column. |
 | Text stays legible over any backdrop | Text, status, syntax and focus colors are checked on the editor, popovers, the glass composited over both a black and a white desktop, and hovered and selected rows on each, and code on search highlights and on the text selection (over the editor and over a search highlight, as Zed paints the active match): 4.5:1 for text, 3:1 for placeholders, line numbers, edit predictions, hidden files, focus rings, syntax in outlines and syntax on highlights and selections. The Increased Contrast themes need 7:1 and 4.5:1. A color that falls short is darkened (light) or lightened (dark) until it passes, so on glass the accents are deeper (light) or paler (dark) than the system color. |
 | Support Reduce Transparency and Increase Contrast | The two opaque Increased Contrast themes. |
-| Refraction, specular highlights, morphing, concentric corners, scroll edge effects | Not possible here: Zed themes set colors only. Shapes, motion and effects belong to Zed itself. |
+| Refraction, specular highlights, morphing, concentric corners, scroll edge effects | Not possible here. A Zed theme sets colors with alpha, syntax font style and weight, and the window's `background.appearance` (`opaque`, `transparent` or `blurred`; the Mica values are Windows-only). Shapes, motion, materials and effects belong to Zed itself. |
 
 ### Known limits of the glass themes
 
@@ -64,15 +64,25 @@ window background:
 
 ## Screenshots
 
-These screenshots show the 0.4 look. New ones are pending.
+Zed 1.30.2 on macOS, in a throwaway profile with only this theme installed. Both themes
+load with no theme errors in Zed's log. The glass shows the desktop behind the window,
+so its tint depends on your wallpaper.
 
 ### Light
 
-<img width="1346" height="1076" alt="image" src="https://github.com/user-attachments/assets/9e137fe8-a0b1-4ccf-a59d-173571e850bb" />
+![macOS Classic Light](screenshots/light.png)
 
 ### Dark
 
-<img width="1346" height="1076" alt="image" src="https://github.com/user-attachments/assets/b0d48cb5-9316-41e8-87f4-84f18035be90" />
+![macOS Classic Dark](screenshots/dark.png)
+
+## Checks
+
+- `python3 -I scripts/build_themes.py --check` confirms `themes/macos-classic.json` matches its sources.
+- The theme file validates against `https://zed.dev/schema/themes/v0.2.0.json` with no errors.
+  Three keys it uses, `panel.overlay_background`, `panel.overlay_hover` and
+  `search.active_match_background`, are newer than that schema; Zed reads them
+  (`crates/settings_content/src/theme.rs` at v1.28.1).
 
 ## Other Tools Themes
 
